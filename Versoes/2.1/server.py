@@ -62,7 +62,6 @@ def conectar_banco():
 def criar_sessao(usuario_id, resposta=None):
     id_sessao = secrets.token_urlsafe(32)
     conn = conectar_banco()
-    # Revoga a sessão atual deste navegador ao autenticar novamente.
     sessao_anterior = request.cookies.get('session_id')
     if sessao_anterior:
         conn.execute('DELETE FROM sessoes WHERE id_sessao = ?', (sessao_anterior,))
@@ -152,13 +151,12 @@ def api_login():
     mac_key = chaves[32:64]
     iv = chaves[64:80]
 
-    # A integridade do texto cifrado é verificada antes da descriptografia.
     verificador = crypto_hmac.HMAC(mac_key, hashes.SHA256())
     verificador.update(ciphertext)
     try:
         verificador.verify(tag)
     except InvalidSignature:
-        return jsonify(erro='HMAC inválido.'), 400
+        return jsonify(erro='HMAC invalido.'), 400
 
     try:
         decryptor = Cipher(algorithms.AES(aes_key), modes.CTR(iv)).decryptor()

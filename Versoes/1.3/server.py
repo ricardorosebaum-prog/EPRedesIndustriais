@@ -14,7 +14,9 @@ def gerar_hash_senha(senha):
     kdf = Scrypt(salt=salt, length=32, n=2**14, r=8, p=1)
     digest = kdf.derive(senha.encode('utf-8'))
     # Base64 do salt (16 bytes) seguido do digest (32 bytes).
-    return base64.b64encode(salt + digest).decode('ascii')
+    senha_salva = base64.b64encode(salt + digest).decode('ascii')
+
+    return senha_salva
 
 
 def verificar_senha(senha, senha_salva):

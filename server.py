@@ -1,15 +1,24 @@
-from flask import Flask, jsonify, render_template, request, redirect, url_for, make_response
+from flask import Flask, Response, jsonify, render_template, request, redirect, url_for, make_response
 import sqlite3
 import os
 import base64
 import json
 import secrets
+from pathlib import Path
 from cryptography.exceptions import InvalidKey, InvalidSignature
 from cryptography.hazmat.primitives import hashes, hmac as crypto_hmac
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import padding
 
 app = Flask(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+CERTIFICADO_SERVIDOR = BASE_DIR / '14606119.crt'
+with open(BASE_DIR / 'my_key.pem', 'rb') as arquivo_chave:
+    chave_privada_servidor = serialization.load_pem_private_key(
+        arquivo_chave.read(), password=None
+    )
 
 
 def gerar_hash_senha(senha):
@@ -99,6 +108,13 @@ def home():
     return render_template("index.html")
 
 
+@app.route('/certificado', methods=['GET'])
+def certificado():
+    if not CERTIFICADO_SERVIDOR.is_file():
+        return jsonify(erro='Certificado do servidor ainda não foi instalado.'), 503
+    return Response(CERTIFICADO_SERVIDOR.read_bytes(), mimetype='application/x-pem-file')
+
+
 @app.route("/register")
 def register():
     return render_template("Register.html")
@@ -139,22 +155,37 @@ def login():
 @app.route('/api/login', methods=['POST'])
 def api_login():
     try:
-        chaves = base64.b64decode(request.form['session_keys'], validate=True)
+        chaves_encriptadas = base64.b64decode(request.form['session_keys'], validate=True)
         ciphertext = base64.b64decode(request.form['ciphertext'], validate=True)
         tag = base64.b64decode(request.form['hmac'], validate=True)
     except (KeyError, ValueError, TypeError):
         return jsonify(erro='Requisição inválida.'), 400
 
-    if len(chaves) != 80 or len(tag) != 32:
+    if len(tag) != 32:
         return jsonify(erro='Requisição inválida.'), 400
+
+    try:
+        chaves = chave_privada_servidor.decrypt(
+            chaves_encriptadas,
+            padding.OAEP(
+                mgf=padding.MGF1(algorithm=hashes.SHA256()),
+                algorithm=hashes.SHA256(),
+                label=None
+            )
+        )
+    except ValueError:
+        return jsonify(erro='Chaves de sessão inválidas.'), 400
+
+    if len(chaves) != 80:
+        return jsonify(erro='Chaves de sessão inválidas.'), 400
 
     aes_key = chaves[:32]
     mac_key = chaves[32:64]
     iv = chaves[64:80]
 
-    # A integridade do texto cifrado é verificada antes da descriptografia.
+    # Confere a integridade de todas as partes transmitidas antes de decifrar.
     verificador = crypto_hmac.HMAC(mac_key, hashes.SHA256())
-    verificador.update(ciphertext)
+    verificador.update(chaves_encriptadas + ciphertext)
     try:
         verificador.verify(tag)
     except InvalidSignature:
